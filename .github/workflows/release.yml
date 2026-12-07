@@ -1,0 +1,79 @@
+name: Release to PyPI & Official MCP Registry
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  pypi-publish:
+    name: Build & Publish to PyPI (OIDC)
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    environment:
+      name: pypi
+      url: https://pypi.org/p/blackboard-lock
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build & verify distributions
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build
+          twine check dist/*
+
+      - name: Publish via OIDC Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@release/v1
+
+  mcp-registry:
+    name: Publish to Official MCP Registry (OIDC)
+    needs: [pypi-publish]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Confirm PyPI package is live with mcp-name marker
+        run: |
+          python3 - << 'PY'
+          import json, time, urllib.request
+          from pathlib import Path
+
+          srv = json.loads(Path("server.json").read_text(encoding="utf-8"))
+          ver = srv["version"]
+          url = f"https://pypi.org/pypi/blackboard-lock/{ver}/json"
+          for attempt in range(1, 13):
+              try:
+                  with urllib.request.urlopen(url, timeout=15) as resp:
+                      data = json.loads(resp.read().decode("utf-8"))
+                      desc = data["info"].get("description", "")
+                      if resp.status == 200 and "io.github.greenaxis-ai/blackboard-lock" in desc:
+                          print(f"Verified blackboard-lock=={ver} on PyPI (attempt {attempt}).")
+                          raise SystemExit(0)
+              except Exception as exc:
+                  print(f"Attempt {attempt} waiting for PyPI CDN: {exc}")
+              time.sleep(10)
+          raise SystemExit("Timed out waiting for PyPI package propagation.")
+          PY
+
+      - name: Install mcp-publisher
+        run: |
+          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.21/mcp-publisher_linux_amd64.tar.gz" -o mcp-publisher.tar.gz
+          tar -xzf mcp-publisher.tar.gz mcp-publisher
+          chmod +x mcp-publisher
+          ./mcp-publisher --version
+
+      - name: Authenticate via GitHub OIDC and publish
+        run: |
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish
