@@ -2,8 +2,9 @@ name: Release to PyPI & Official MCP Registry
 
 on:
   workflow_dispatch:
-  release:
-    types: [published]
+  push:
+    tags:
+      - "v*"
 
 permissions:
   contents: read
