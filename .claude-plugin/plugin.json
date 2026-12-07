@@ -1,0 +1,11 @@
+{
+  "name": "blackboard-lock",
+  "description": "Zero-LLM plain-language spec lock & blind reverse-translation audit gate (`bb-lock`) preventing AI coding agent self-grading and drift.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Green Axis (Wuxi) Technology Co., Ltd."
+  },
+  "license": "Apache-2.0",
+  "repository": "https://github.com/greenaxis-ai/blackboard-lock",
+  "keywords": ["ai-coding", "spec-lock", "git-hook", "mcp", "blind-audit"]
+}

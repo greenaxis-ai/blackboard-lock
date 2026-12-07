@@ -1,0 +1,56 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "blackboard-lock"
+version = "0.1.0"
+description = "Zero-LLM plain-language spec lock & blind reverse-translation audit gate (Git hook + CI + MCP) that stops AI coding agents from self-grading or drifting."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.10"
+authors = [
+  { name = "Green Axis (Wuxi) Technology Co., Ltd." }
+]
+keywords = [
+  "ai-coding",
+  "spec-driven-development",
+  "agent-guardrails",
+  "git-hooks",
+  "mcp",
+  "mcp-server",
+  "blind-audit",
+  "poha"
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Software Development :: Quality Assurance"
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/greenaxis-ai/blackboard-lock"
+Repository = "https://github.com/greenaxis-ai/blackboard-lock"
+Issues = "https://github.com/greenaxis-ai/blackboard-lock/issues"
+
+[project.scripts]
+bb-lock = "blackboard_lock.cli:main"
+blackboard-lock = "blackboard_lock.cli:main"
+bb-lock-mcp = "blackboard_lock.mcp_server:run_stdio_server"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+blackboard_lock = ["data/*.md"]
+
+[tool.ruff]
+line-length = 128
+target-version = "py310"

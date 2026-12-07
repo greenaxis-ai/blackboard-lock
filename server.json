@@ -1,0 +1,23 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.greenaxis-ai/blackboard-lock",
+  "title": "Blackboard Lock (AI Coding Spec Gate)",
+  "description": "Zero-LLM plain-language spec lock & blind reverse-translation audit gate for AI coding agents",
+  "status": "active",
+  "repository": {
+    "url": "https://github.com/greenaxis-ai/blackboard-lock",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "blackboard-lock",
+      "version": "0.1.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "runtimeHint": "uvx"
+    }
+  ]
+}

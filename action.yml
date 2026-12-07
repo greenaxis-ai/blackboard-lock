@@ -1,0 +1,64 @@
+name: "Blackboard Lock Gate"
+description: "Zero-LLM plain-language spec lock & blind reverse-translation audit hard gate for AI coding agents."
+author: "Green Axis (Wuxi) Technology Co., Ltd."
+branding:
+  icon: "lock"
+  color: "green"
+
+inputs:
+  repo_dir:
+    description: "Repository directory to verify."
+    required: false
+    default: "."
+  ci:
+    description: "Run full CI commit-history audit and isolated test re-execution ('true' or 'false')."
+    required: false
+    default: "true"
+  base:
+    description: "Optional base commit SHA for commit-history audit."
+    required: false
+    default: ""
+  extra_check_cmd:
+    description: "Optional extra command executed per verified module."
+    required: false
+    default: ""
+
+outputs:
+  exit_code:
+    description: "Gate exit code (0 = PASS, 10 = BLOCKED)."
+    value: ${{ steps.run-gate.outputs.exit_code }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+
+    - name: Run blackboard-lock verification
+      id: run-gate
+      shell: bash
+      env:
+        INPUT_REPO_DIR: ${{ inputs.repo_dir }}
+        INPUT_CI: ${{ inputs.ci }}
+        INPUT_BASE: ${{ inputs.base }}
+        INPUT_EXTRA_CMD: ${{ inputs.extra_check_cmd }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        ARGS=("verify" "$INPUT_REPO_DIR")
+        if [ "$INPUT_CI" = "true" ]; then
+          ARGS+=("--ci")
+        fi
+        if [ -n "$INPUT_BASE" ] && [ "$INPUT_BASE" != "0000000000000000000000000000000000000000" ]; then
+          ARGS+=("--base" "$INPUT_BASE")
+        fi
+        if [ -n "$INPUT_EXTRA_CMD" ]; then
+          ARGS+=("--extra-check-cmd" "$INPUT_EXTRA_CMD")
+        fi
+        set +e
+        PYTHONPATH="${ACTION_PATH}/src" python3 -m blackboard_lock.cli "${ARGS[@]}"
+        RC=$?
+        set -e
+        echo "exit_code=${RC}" >> "$GITHUB_OUTPUT"
+        exit "$RC"
