@@ -110,12 +110,13 @@ def list_repo_tracked(repo: Path, ref: str | None) -> list[str]:
 
 
 def compute_code_tree_sha(repo: Path, code_paths: list[str], ref: str | None) -> str:
-    """Compute deterministic SHA-256 over sorted (relpath, blob) pairs of a module."""
+    """Compute deterministic SHA-256 over sorted (relpath, blob) pairs (CRLF-normalized for text files)."""
     digest = hashlib.sha256()
     for rel in list_module_files(repo, code_paths, ref):
         data = read_blob(repo, rel, ref)
         if data is not None:
-            digest.update(rel.encode("utf-8") + b"\0" + data + b"\0")
+            norm = data if b"\0" in data else data.replace(b"\r\n", b"\n")
+            digest.update(rel.encode("utf-8") + b"\0" + norm + b"\0")
     return digest.hexdigest()
 
 
