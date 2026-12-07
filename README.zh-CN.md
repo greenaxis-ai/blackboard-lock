@@ -59,6 +59,45 @@ git add blackboard/M01_反编译白话对账单.md blackboard/.receipts/M01_chec
 git commit -m "feat(m01): 按锁死正本完成 M01"
 ```
 
+*(存量仓库接入时，若有额外的 `.github/workflows/*.yml`、`Makefile` 等文件，可在 `blackboard/.lock.json` 的 `allowed_paths` 中列出相对路径通配符并重跑 `bb-lock freeze .`，同样受治理指纹保护。)*
+
+---
+
+## GitHub Action 与零依赖 MCP 服务
+
+### 1. 开箱即用 GitHub Action
+```yaml
+- uses: actions/checkout@v4
+  with:
+    fetch-depth: 0
+
+- uses: greenaxis-ai/blackboard-lock@v0.1.0
+  with:
+    repo_dir: "."
+    ci: "true"
+    python_packages: "pytest"   # 按需填写你的测试依赖（如 "-e ."）
+    base: ${{ github.event.pull_request.base.sha || github.event.before }}
+```
+*(若漏写 `actions/checkout` 导致找不到 `blackboard/.lock.json`，默认按 fail-closed 原则直接 `Exit 10` 拦停，绝不静默放绿灯。)*
+
+### 2. 零依赖 Stdio MCP 服务（Claude Code / Cursor / Codex）
+```json
+{
+  "mcpServers": {
+    "blackboard-lock": {
+      "command": "uvx",
+      "args": ["--from", "blackboard-lock", "bb-lock-mcp"]
+    }
+  }
+}
+```
+暴露 4 个受目录沙箱约束的工具：`bb_status`、`bb_freeze`、`bb_blind_pack`、`bb_verify`。默认锁定当前工作目录或环境变量 `BB_LOCK_WORKSPACE_ROOT`。
+
+### 3. 边界与威胁模型（诚实说明）
+- **确定性流程与密码学门禁，不替代人类判断**：`bb-lock` 锁死流程完整性（反自批改、单模块隔离、根配置防护、暂存区 SHA-256 绑定、全量 `R1..Rn` 对账表及含恶意合并检测的 CI 历史审查）。它强制盲审不可跳过，并让审后任何一行偷改在密码学上必然暴露，但白话摘要是否符合你的真实业务意图仍由真人最终核定。
+- **隔离沙箱执行**：`check-module`、`verify --ci` 与 `--extra-check-cmd` 均在临时副本中运行，自动剥离 `LD_PRELOAD`/`PYTEST_ADDOPTS`/`NODE_OPTIONS` 等高危环境变量，拦截越界软链接与裸 shell 调用。对不可信第三方代码建议配合 GitHub Actions 临时容器运行。
+- **100% 断网自证**：CI 内置禁网单测（禁用 Python `socket` 全流程跑通），零字节外传。
+
 ---
 
 ## 与 1 号开源仓配合使用

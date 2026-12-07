@@ -3,17 +3,18 @@
 from __future__ import annotations
 
 import json
-import os
-import shlex
 import stat
-import subprocess
 import time
 from pathlib import Path
 from typing import Any
 
 from .git_utils import (
     clean_rel,
+    commit_parents,
     compute_code_tree_sha,
+    configured_hooks_dir,
+    has_escaping_symlink,
+    has_head_commit,
     is_module_dirty,
     list_module_files,
     list_repo_tracked,
@@ -34,6 +35,7 @@ from .gov import (
     root_cfg_err,
     run_isolated_check,
     validate_check_cmd,
+    validate_extra_cmd,
 )
 from .templates import (
     BOARD_EN,
@@ -66,10 +68,13 @@ def _board_rel(lock: dict[str, Any], repo: Path) -> str:
 
 
 def install_git_hook(repo: Path) -> Path:
-    """Install or append the fail-closed pre-commit hook safely (creating a backup if needed)."""
-    hooks_dir = repo / ".git" / "hooks"
+    """Install or append the fail-closed pre-commit hook safely (respecting core.hooksPath)."""
+    hooks_dir, is_custom = configured_hooks_dir(repo)
     if not hooks_dir.is_dir():
-        raise RuntimeError(f"`{repo}` is not a Git repository (missing .git/hooks). Run `git init` first.")
+        if is_custom:
+            hooks_dir.mkdir(parents=True, exist_ok=True)
+        else:
+            raise RuntimeError(f"`{repo}` is not a Git repository (missing .git/hooks). Run `git init` first.")
     hook_path = hooks_dir / "pre-commit"
     if hook_path.is_file():
         existing = hook_path.read_text(encoding="utf-8", errors="ignore")
@@ -85,7 +90,13 @@ def install_git_hook(repo: Path) -> Path:
     return hook_path
 
 
-def init_repo(repo: Path, lang: str = "en", with_ci: bool = False, with_hook: bool = False) -> dict[str, Any]:
+def init_repo(
+    repo: Path,
+    lang: str = "en",
+    with_ci: bool = False,
+    with_hook: bool = False,
+    codeowner: str = "@repo-owner",
+) -> dict[str, Any]:
     """Scaffold blackboard plain-language specs, .lock.json, and optional CI / pre-commit hook."""
     board_rel, tpl_files, initial_mods = get_scaffold(lang)
     for rel_dir in ("blackboard/.receipts", "src/m01", "tests/m01"):
@@ -102,6 +113,7 @@ def init_repo(repo: Path, lang: str = "en", with_ci: bool = False, with_hook: bo
             "version": 1,
             "board_file": board_rel,
             "integration_unlocked": False,
+            "allowed_paths": [".github/workflows/*.yml"],
             "board_sha256": "",
             "governance_sha256": "",
             "modules": initial_mods,
@@ -111,7 +123,7 @@ def init_repo(repo: Path, lang: str = "en", with_ci: bool = False, with_hook: bo
     if with_ci:
         gh_dir = repo / ".github" / "workflows"
         gh_dir.mkdir(parents=True, exist_ok=True)
-        (repo / ".github" / "CODEOWNERS").write_text(build_codeowners(board_rel, ROOT_CFG), encoding="utf-8")
+        (repo / ".github" / "CODEOWNERS").write_text(build_codeowners(board_rel, ROOT_CFG, codeowner), encoding="utf-8")
         (gh_dir / "blackboard-gate.yml").write_text(CI_WORKFLOW_YML, encoding="utf-8")
         created.extend([".github/CODEOWNERS", ".github/workflows/blackboard-gate.yml"])
     hook_installed = str(install_git_hook(repo)) if with_hook else ""
@@ -159,7 +171,14 @@ def freeze_specs(repo: Path) -> dict[str, Any]:
             raise ValueError(f"Module {mid} spec `{mod['spec_file']}` is missing, has placeholders, or lacks R1/R2 IDs.")
         mod["spec_sha256"] = sha256_bytes(sp.read_bytes())
     lock["governance_sha256"] = compute_gov_sha(
-        read_blob, repo, board_rel, lock["board_sha256"], mods, None, bool(lock.get("integration_unlocked"))
+        read_blob,
+        repo,
+        board_rel,
+        lock["board_sha256"],
+        mods,
+        None,
+        bool(lock.get("integration_unlocked")),
+        lock.get("allowed_paths"),
     )
     lock["frozen_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     lock_path.write_text(json.dumps(lock, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -172,6 +191,8 @@ def build_blind_pack(repo: Path, module_id: str) -> str:
     mod = (lock.get("modules") or {}).get(module_id)
     if not mod:
         raise ValueError(f"Module `{module_id}` not found in blackboard/.lock.json.")
+    if has_escaping_symlink(repo):
+        raise RuntimeError("Repository contains a broken or escaping symlink; refusing to bundle code.")
     cps = mod.get("code_paths") or []
     ref = "" if (repo / ".git").exists() else None
     code_sha = compute_code_tree_sha(repo, cps, ref)
@@ -192,24 +213,34 @@ def build_blind_pack(repo: Path, module_id: str) -> str:
     return "\n".join(lines)
 
 
-def _disk_unmanaged_err(repo: Path, board_rel: str, mods: dict[str, dict[str, Any]]) -> str | None:
+def _disk_unmanaged_err(
+    repo: Path, board_rel: str, mods: dict[str, dict[str, Any]], allowed_paths: list[str] | None
+) -> str | None:
+    if has_escaping_symlink(repo):
+        return "Repository contains a broken or escaping symlink; blocked for safety."
     all_cps = [cp for m in mods.values() for cp in (m.get("code_paths") or [])]
     for rel in walk_disk(repo, ["."]):
-        if not in_mod(rel, all_cps) and not outside_allowed(rel, board_rel):
-            return f"Unmanaged file blocked: `{rel}` is outside declared module code_paths and allowed root docs."
+        if not in_mod(rel, all_cps) and not outside_allowed(rel, board_rel, allowed_paths):
+            return (
+                f"Unmanaged file blocked: `{rel}` is outside declared module code_paths "
+                "(add it to `allowed_paths` in blackboard/.lock.json and re-run `bb-lock freeze`)."
+            )
     return None
 
 
 def _run_extra_hook(repo: Path, extra_check_cmd: str, module_id: str) -> str | None:
     if not extra_check_cmd.strip():
         return None
-    argv = shlex.split(extra_check_cmd)
-    env = {**os.environ, "BB_LOCK_MODULE": module_id, "BB_LOCK_REPO": str(repo)}
-    proc = subprocess.run(argv, cwd=repo, env=env, capture_output=True, text=True, timeout=60, check=False)
-    if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "").strip()[:300]
-        return f"External check hook rejected module {module_id}: {detail}"
-    return None
+    argv, why = validate_extra_cmd(extra_check_cmd)
+    if not argv:
+        return f"External check hook rejected: {why}"
+    rc, msg = run_isolated_check(
+        repo,
+        argv,
+        extra_env={"BB_LOCK_MODULE": module_id, "BB_LOCK_REPO": "__ISO_REPO__"},
+        timeout=60,
+    )
+    return f"External check hook rejected module {module_id}: {msg[:300]}" if rc != 0 else None
 
 
 def _pre_check_module_err(
@@ -218,6 +249,7 @@ def _pre_check_module_err(
     mod: dict[str, Any],
     board_rel: str,
     mods: dict[str, dict[str, Any]],
+    allowed_paths: list[str] | None,
 ) -> str | None:
     spec_path = repo / mod["spec_file"]
     cps = mod.get("code_paths") or []
@@ -225,7 +257,7 @@ def _pre_check_module_err(
         return f"Module {module_id} spec SHA-256 does not match .lock.json."
     if is_module_dirty(repo, cps):
         return f"Module {module_id} has unstaged or untracked files. Stage them with `git add` first."
-    return _disk_unmanaged_err(repo, board_rel, mods) or root_cfg_err(read_blob, repo, None)
+    return _disk_unmanaged_err(repo, board_rel, mods, allowed_paths) or root_cfg_err(read_blob, repo, None)
 
 
 def check_module(repo: Path, module_id: str, extra_check_cmd: str = "") -> dict[str, Any]:
@@ -235,7 +267,7 @@ def check_module(repo: Path, module_id: str, extra_check_cmd: str = "") -> dict[
     mod = mods.get(module_id)
     if not mod:
         raise ValueError(f"Module `{module_id}` not found in blackboard/.lock.json.")
-    if err := _pre_check_module_err(repo, module_id, mod, _board_rel(lock, repo), mods):
+    if err := _pre_check_module_err(repo, module_id, mod, _board_rel(lock, repo), mods, lock.get("allowed_paths")):
         raise RuntimeError(err)
     cps = mod.get("code_paths") or []
     argv, why = validate_check_cmd(str(mod.get("check_cmd") or ""), cps)
@@ -261,11 +293,18 @@ def check_module(repo: Path, module_id: str, extra_check_cmd: str = "") -> dict[
     return receipt
 
 
-def _unmanaged_tracked_err(repo: Path, board_rel: str, mods: dict[str, dict[str, Any]], ref: str | None) -> str | None:
+def _unmanaged_tracked_err(
+    repo: Path, board_rel: str, mods: dict[str, dict[str, Any]], allowed_paths: list[str] | None, ref: str | None
+) -> str | None:
+    if ref is None and has_escaping_symlink(repo):
+        return "Repository contains a broken or escaping symlink; blocked for safety."
     all_cps = [cp for m in mods.values() for cp in (m.get("code_paths") or [])]
     for rel in list_repo_tracked(repo, ref):
-        if not in_mod(rel, all_cps) and not outside_allowed(rel, board_rel):
-            return f"Non-whitelisted tracked path blocked: `{rel}`."
+        if not in_mod(rel, all_cps) and not outside_allowed(rel, board_rel, allowed_paths):
+            return (
+                f"Non-whitelisted tracked path blocked: `{rel}` "
+                "(add it to `allowed_paths` in blackboard/.lock.json and re-run `bb-lock freeze`)."
+            )
     return None
 
 
@@ -329,6 +368,26 @@ def _verify_one_module(repo: Path, mid: str, mod: dict[str, Any], ref: str | Non
     )
 
 
+def _merge_evil_files(repo: Path, sha: str, parents: list[str]) -> list[str] | None:
+    dt = run_git(["diff-tree", "-m", "--no-commit-id", "--name-only", "--no-renames", "-r", sha], repo)
+    if dt.returncode != 0:
+        return None
+    union_files = sorted({p for p in dt.stdout.splitlines() if clean_rel(p)})
+    evil: list[str] = []
+    for rel in union_files:
+        merged_blob = read_blob(repo, rel, sha)
+        if all(read_blob(repo, rel, p) != merged_blob for p in parents):
+            evil.append(rel)
+    return evil
+
+
+def _commit_changed_files(repo: Path, sha: str, parents: list[str]) -> list[str] | None:
+    if len(parents) > 1:
+        return _merge_evil_files(repo, sha, parents)
+    dt = run_git(["diff-tree", "--root", "--no-commit-id", "--name-only", "--no-renames", "-r", sha], repo)
+    return [p for p in dt.stdout.splitlines() if clean_rel(p)] if dt.returncode == 0 else None
+
+
 def _ci_single_commit_err(repo: Path, sha: str, lk: dict[str, Any], head_lock: dict[str, Any]) -> str | None:
     board_rel = _board_rel(lk, repo)
     mods = lk.get("modules") or {}
@@ -336,17 +395,30 @@ def _ci_single_commit_err(repo: Path, sha: str, lk: dict[str, Any], head_lock: d
         return f"Commit {sha[:7]} governance error: {err}"
     if lk.get("integration_unlocked") and not head_lock.get("integration_unlocked"):
         return f"Commit {sha[:7]} toggled integration_unlocked on and later disabled it."
-    dt = run_git(["diff-tree", "--cc", "--root", "--no-commit-id", "--name-only", "--no-renames", "-r", sha], repo)
-    if dt.returncode != 0:
+    parents = commit_parents(repo, sha)
+    if not parents:
+        return None
+    files = _commit_changed_files(repo, sha, parents)
+    if files is None:
         return f"Commit {sha[:7]} diff-tree check failed."
-    files = [p for p in dt.stdout.splitlines() if clean_rel(p)]
     derr = _diff_policy_err(repo, lk, board_rel, mods, files, None)
     return f"Commit {sha[:7]} violation: {derr}" if derr else None
 
 
+def _ci_rev_range(repo: Path, base: str | None) -> list[str]:
+    if base:
+        return ["rev-list", "--reverse", f"{base}..HEAD"]
+    first = run_git(["log", "--reverse", "--format=%H", "--diff-filter=A", "--", LOCK_REL], repo)
+    first_shas = [s.strip() for s in first.stdout.splitlines() if s.strip()]
+    if first_shas:
+        parents = commit_parents(repo, first_shas[0])
+        if parents:
+            return ["rev-list", "--reverse", f"{parents[0]}..HEAD"]
+    return ["rev-list", "--reverse", "HEAD"]
+
+
 def _ci_history_err(repo: Path, base: str | None, head_lock: dict[str, Any]) -> str | None:
-    rev_args = ["rev-list", "--reverse", f"{base}..HEAD"] if base else ["rev-list", "--reverse", "-n", "50", "HEAD"]
-    res = run_git(rev_args, repo)
+    res = run_git(_ci_rev_range(repo, base), repo)
     if res.returncode != 0:
         return f"CI commit-history audit failed for base `{base}`."
     seen_bb = bool(base and read_blob(repo, LOCK_REL, base) is not None)
@@ -397,8 +469,15 @@ def _has_blackboard(repo: Path, ref: str | None, git_hook: bool, ci: bool) -> bo
     return False
 
 
-def _verify_ci_module_run(repo: Path, mid: str, mod: dict[str, Any], board_rel: str, mods: dict[str, dict[str, Any]]) -> str | None:
-    if uerr := _disk_unmanaged_err(repo, board_rel, mods):
+def _verify_ci_module_run(
+    repo: Path,
+    mid: str,
+    mod: dict[str, Any],
+    board_rel: str,
+    mods: dict[str, dict[str, Any]],
+    allowed_paths: list[str] | None,
+) -> str | None:
+    if uerr := _disk_unmanaged_err(repo, board_rel, mods, allowed_paths):
         return uerr
     argv, why = validate_check_cmd(str(mod.get("check_cmd") or ""), mod.get("code_paths") or [])
     if not argv:
@@ -412,6 +491,7 @@ def _verify_targets(
     targets: list[str],
     mods: dict[str, dict[str, Any]],
     board_rel: str,
+    allowed_paths: list[str] | None,
     ref: str | None,
     ci: bool,
     extra_check_cmd: str,
@@ -419,11 +499,31 @@ def _verify_targets(
     for mid in targets:
         if merr := _verify_one_module(repo, mid, mods[mid], ref):
             return merr
-        if ci and (cerr := _verify_ci_module_run(repo, mid, mods[mid], board_rel, mods)):
+        if ci and (cerr := _verify_ci_module_run(repo, mid, mods[mid], board_rel, mods, allowed_paths)):
             return cerr
         if eerr := _run_extra_hook(repo, extra_check_cmd, mid):
             return eerr
     return None
+
+
+def _unstaged_root_cfg_err(repo: Path) -> str | None:
+    for rel in ROOT_CFG:
+        if read_blob(repo, rel, None) != read_blob(repo, rel, ""):
+            return (
+                f"Root config `{rel}` on disk differs from staged index "
+                "(stage it with `git add` or re-run `bb-lock freeze` before committing)."
+            )
+    return None
+
+
+def _lock_and_paths_err(
+    repo: Path, lock: dict[str, Any], board_rel: str, mods: dict[str, dict[str, Any]], ref: str | None
+) -> str | None:
+    return (
+        check_lock_integrity(read_blob, list_module_files, repo, lock, ref)
+        or _unmanaged_tracked_err(repo, board_rel, mods, lock.get("allowed_paths"), ref)
+        or _unlock_premature_err(repo, lock, mods, ref)
+    )
 
 
 def _pre_verify_err(
@@ -437,13 +537,11 @@ def _pre_verify_err(
     base: str | None,
     ref: str | None,
 ) -> str | None:
-    if err := check_lock_integrity(read_blob, list_module_files, repo, lock, ref):
+    if git_hook and (rc_err := _unstaged_root_cfg_err(repo)):
+        return rc_err
+    if err := _lock_and_paths_err(repo, lock, board_rel, mods, ref):
         return err
-    if err := _unmanaged_tracked_err(repo, board_rel, mods, ref):
-        return err
-    if err := _unlock_premature_err(repo, lock, mods, ref):
-        return err
-    if git_hook and changed and (err := _diff_policy_err(repo, lock, board_rel, mods, changed, "HEAD")):
+    if git_hook and changed and has_head_commit(repo) and (err := _diff_policy_err(repo, lock, board_rel, mods, changed, "HEAD")):
         return err
     return _ci_history_err(repo, base, lock) if ci else None
 
@@ -468,7 +566,7 @@ def verify_repo(
     if pre_err := _pre_verify_err(repo, lock, board_rel, mods, changed, git_hook, ci, base, ref):
         return False, pre_err
     targets = _target_modules(repo, lock, mods, changed, git_hook, ref)
-    if terr := _verify_targets(repo, targets, mods, board_rel, ref, ci, extra_check_cmd):
+    if terr := _verify_targets(repo, targets, mods, board_rel, lock.get("allowed_paths"), ref, ci, extra_check_cmd):
         return False, terr
     return True, f"Blackboard Lock PASSED ({len(targets)} module(s) verified)."
 

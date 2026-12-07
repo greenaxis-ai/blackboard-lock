@@ -70,12 +70,18 @@ If the coding agent **edits `M01_spec.md`**, **touches `src/m02`**, **drops an u
 
 ### 1. Drop-In GitHub Action (`.github/workflows/blackboard-gate.yml`)
 ```yaml
+- uses: actions/checkout@v4
+  with:
+    fetch-depth: 0
+
 - uses: greenaxis-ai/blackboard-lock@v0.1.0
   with:
     repo_dir: "."
     ci: "true"
+    python_packages: "pytest"   # or "-e ." for your project's own test dependencies
     base: ${{ github.event.pull_request.base.sha || github.event.before }}
 ```
+*(Fails closed with `Exit 10` if `blackboard/.lock.json` is missing—for example if `actions/checkout` was omitted. For existing repos with extra root/workflow files, list safe relative globs under `"allowed_paths"` in `blackboard/.lock.json` and run `bb-lock freeze .`.)*
 
 ### 2. Zero-Dep Stdio MCP Server (Claude Code / Cursor / Codex)
 ```json
@@ -88,10 +94,10 @@ If the coding agent **edits `M01_spec.md`**, **touches `src/m02`**, **drops an u
   }
 }
 ```
-Exposes 4 sandboxed tools: `bb_status`, `bb_freeze`, `bb_blind_pack`, `bb_verify`. Set `BB_LOCK_WORKSPACE_ROOT` to confine MCP calls to a specific root directory.
+Exposes 4 sandboxed tools: `bb_status`, `bb_freeze`, `bb_blind_pack`, `bb_verify`. Paths are confined to `BB_LOCK_WORKSPACE_ROOT` (or the current working directory when unset).
 
 ### 3. Extensible Custom Gate Hook
-Plug in your own linter, formal verifier, or internal policy engine via `--extra-check-cmd`:
+Plug in your own linter, formal verifier, or internal policy engine via `--extra-check-cmd` (executed inside an isolated temporary copy with sanitized environment variables; raw shell interpreters like `bash`/`sh` are blocked):
 ```bash
 bb-lock check-module . --module M01 --extra-check-cmd "ruff check src/m01"
 ```
@@ -100,8 +106,8 @@ bb-lock check-module . --module M01 --extra-check-cmd "ruff check src/m01"
 
 ## Limitations & Threat Model
 
-- **Deterministic Structural & Cryptographic Gate, Not an AI Judge**: `bb-lock` guarantees *process integrity* (anti-self-grading, module isolation, root-config safety, staged SHA-256 binding, full `R1..Rn` reconciliation, and PR commit-history integrity). It does not replace human judgment on whether the blind reviewer's plain-language summary matches your business intent—it makes that summary impossible to skip or forge silently.
-- **Isolated Check Execution**: `check-module` and `verify --ci` execute `check_cmd` in a clean temporary copy of the repo with sanitized environment variables (`PYTHONPATH` pinned to temp repo, `PYTEST_ADDOPTS`/`NODE_OPTIONS`/`LD_PRELOAD` stripped) and an allowlisted runner syntax. For untrusted third-party code, run CI inside ephemeral containers (e.g., GitHub Actions `ubuntu-latest`).
+- **Deterministic Structural & Cryptographic Gate, Not an AI Judge**: `bb-lock` guarantees *process integrity* (anti-self-grading, module isolation, root-config safety, staged SHA-256 binding, full `R1..Rn` reconciliation, and PR commit-history integrity including evil-merge detection). It does not replace human judgment on whether the blind reviewer's plain-language summary matches your business intent—it makes the audit impossible to skip, and any post-audit code edit is cryptographically detectable.
+- **Isolated Check Execution**: `check-module`, `verify --ci`, and `--extra-check-cmd` execute in a clean temporary copy of the repo with sanitized environment variables (`PYTHONPATH` pinned to temp repo, `PYTEST_ADDOPTS`/`NODE_OPTIONS`/`LD_PRELOAD` stripped), bare-runner allowlists, and symlink-escape blocking. For untrusted third-party code, run CI inside ephemeral containers (e.g., GitHub Actions `ubuntu-latest`).
 - **100% Zero-Network Guarantee**: Verified in CI (`test_zero_network_no_socket_guarantee`) with Python `socket` disabled. Nothing leaves your machine.
 
 ---

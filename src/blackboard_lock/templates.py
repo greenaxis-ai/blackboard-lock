@@ -75,7 +75,7 @@ ZH_RECONCILE_TPL = """# M01_反编译白话对账单
 
 ## 二、与锁死白话正本逐条对账表
 
-| 正本编号 | 实际行为 | 结果 |
+| 正本编号 | 实际行为 | 结果 (PASS / 通过) |
 | :--- | :--- | :--- |
 | R1 | TODO_DECOMPILE | 【漏写】 |
 | R2 | TODO_DECOMPILE | 【漏写】 |
@@ -100,8 +100,10 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install blackboard-lock
-        run: pip install --no-cache-dir blackboard-lock
+      - name: Install blackboard-lock and test runner
+        run: |
+          pip install --no-cache-dir blackboard-lock pytest
+          # Install your project's own dependencies here if needed (e.g., pip install -e .)
 
       - name: Verify Blackboard Lock & Commit History
         env:
@@ -131,10 +133,12 @@ fi
 """
 
 
-def build_codeowners(board_rel: str, root_cfg: tuple[str, ...]) -> str:
+def build_codeowners(board_rel: str, root_cfg: tuple[str, ...], owner: str = "@repo-owner") -> str:
     """Generate CODEOWNERS protecting the blackboard, lockfile, CI gate, and root configs."""
+    handle = owner.strip() or "@repo-owner"
+    header = "# Replace @repo-owner with your real GitHub username or @org/team before enabling branch protection.\n"
     protected = (board_rel, "blackboard/", ".github/", *root_cfg)
-    return "".join(f"/{path} @repo-owner\n" for path in protected)
+    return header + "".join(f"/{path} {handle}\n" for path in protected)
 
 
 def get_scaffold(lang: str = "en") -> tuple[str, dict[str, str], dict[str, dict[str, Any]]]:

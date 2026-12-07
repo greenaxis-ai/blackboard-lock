@@ -11,6 +11,9 @@ from typing import Any
 from . import __version__
 from .engine import build_blind_pack, freeze_specs, get_repo_status, verify_repo
 
+SUPPORTED_PROTOCOLS = ("2025-03-26", "2024-11-05")
+MAX_FRAME_BYTES = 10 * 1024 * 1024
+
 TOOLS_SPEC: list[dict[str, Any]] = [
     {
         "name": "bb_status",
@@ -59,16 +62,17 @@ TOOLS_SPEC: list[dict[str, Any]] = [
 
 
 def _safe_repo_path(raw: str) -> Path:
-    """Resolve repo path strictly within allowed workspace root (rejects '..' traversal escapes)."""
+    """Resolve repo path strictly within allowed workspace root (defaults to CWD when unset)."""
     raw_str = str(raw or ".").strip()
     if ".." in Path(raw_str).parts:
         raise ValueError("Path traversal ('..') is forbidden in MCP tool arguments.")
     resolved = Path(raw_str).expanduser().resolve()
     allowed_root = os.environ.get("BB_LOCK_WORKSPACE_ROOT", "").strip()
-    if allowed_root:
-        root_path = Path(allowed_root).expanduser().resolve()
-        if not resolved.is_relative_to(root_path):
-            raise ValueError(f"Repository path escapes BB_LOCK_WORKSPACE_ROOT ({root_path}).")
+    allow_any = os.environ.get("BB_LOCK_ALLOW_ANY_PATH", "").strip() == "1"
+    root_path = Path(allowed_root).expanduser().resolve() if allowed_root else Path.cwd().resolve()
+    if not allow_any and not resolved.is_relative_to(root_path):
+        hint = "BB_LOCK_WORKSPACE_ROOT" if allowed_root else "current working directory (set BB_LOCK_WORKSPACE_ROOT to allow other paths)"
+        raise ValueError(f"Repository path `{resolved}` escapes {hint} ({root_path}).")
     if not resolved.is_dir():
         raise ValueError(f"Repository directory does not exist: {resolved}")
     return resolved
@@ -88,6 +92,15 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
     raise ValueError(f"Unknown MCP tool: {name}")
 
 
+def _handle_tools_call(req_id: Any, params: dict[str, Any]) -> dict[str, Any]:
+    try:
+        payload = _call_tool(str(params.get("name", "")), dict(params.get("arguments") or {}))
+        text = json.dumps(payload, ensure_ascii=False, indent=2)
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": text}]}}
+    except Exception as exc:  # noqa: BLE001
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"isError": True, "content": [{"type": "text", "text": f"Error: {exc}"}]}}
+
+
 def handle_rpc_request(msg: dict[str, Any]) -> dict[str, Any] | None:
     """Handle one JSON-RPC 2.0 request and return response dict (or None for notifications)."""
     req_id = msg.get("id")
@@ -96,7 +109,8 @@ def handle_rpc_request(msg: dict[str, Any]) -> dict[str, Any] | None:
     method = msg.get("method", "")
     params = msg.get("params") or {}
     if method == "initialize":
-        proto = params.get("protocolVersion") or "2024-11-05"
+        req_ver = str(params.get("protocolVersion") or "2024-11-05")
+        proto = req_ver if req_ver in SUPPORTED_PROTOCOLS else "2024-11-05"
         info = {"protocolVersion": proto, "capabilities": {"tools": {}}, "serverInfo": {"name": "blackboard-lock", "version": __version__}}
         return {"jsonrpc": "2.0", "id": req_id, "result": info}
     if method == "ping":
@@ -104,13 +118,29 @@ def handle_rpc_request(msg: dict[str, Any]) -> dict[str, Any] | None:
     if method == "tools/list":
         return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS_SPEC}}
     if method == "tools/call":
-        try:
-            payload = _call_tool(str(params.get("name", "")), dict(params.get("arguments") or {}))
-            text = json.dumps(payload, ensure_ascii=False, indent=2)
-            return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": text}]}}
-        except Exception as exc:  # noqa: BLE001
-            return {"jsonrpc": "2.0", "id": req_id, "result": {"isError": True, "content": [{"type": "text", "text": f"Error: {exc}"}]}}
+        return _handle_tools_call(req_id, params)
     return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}
+
+
+def _read_framed_body(stream: Any, first_line: bytes) -> dict[str, Any] | None:
+    try:
+        length = int(first_line.split(b":", 1)[1].strip())
+    except ValueError:
+        return None
+    while True:
+        hdr = stream.readline()
+        if hdr in (b"\r\n", b"\n", b""):
+            break
+    if length <= 0 or length > MAX_FRAME_BYTES:
+        return None
+    raw = stream.read(length)
+    if len(raw) != length:
+        return None
+    try:
+        obj = json.loads(raw.decode("utf-8"))
+        return obj if isinstance(obj, dict) else None
+    except (ValueError, UnicodeDecodeError):
+        return None
 
 
 def _read_message(stream: Any) -> tuple[dict[str, Any] | None, str]:
@@ -118,14 +148,16 @@ def _read_message(stream: Any) -> tuple[dict[str, Any] | None, str]:
     if not line:
         return None, "eof"
     if line.lower().startswith(b"content-length:"):
-        length = int(line.split(b":", 1)[1].strip())
-        while True:
-            hdr = stream.readline()
-            if hdr in (b"\r\n", b"\n", b""):
-                break
-        return json.loads(stream.read(length).decode("utf-8")), "framed"
+        msg = _read_framed_body(stream, line)
+        return (msg, "framed") if msg is not None else (None, "skip")
     stripped = line.strip()
-    return ({}, "skip") if not stripped else (json.loads(stripped.decode("utf-8")), "jsonl")
+    if not stripped or len(stripped) > MAX_FRAME_BYTES:
+        return None, "skip"
+    try:
+        obj = json.loads(stripped.decode("utf-8"))
+        return (obj, "jsonl") if isinstance(obj, dict) else (None, "skip")
+    except (ValueError, UnicodeDecodeError):
+        return None, "skip"
 
 
 def _write_message(stream: Any, payload: dict[str, Any], mode: str) -> None:

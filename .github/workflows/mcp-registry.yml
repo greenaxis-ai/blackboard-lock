@@ -15,6 +15,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Validate server.json and confirm target version is live on PyPI
+        run: |
+          python3 - << 'PY'
+          import json, urllib.request
+          from pathlib import Path
+
+          srv = json.loads(Path("server.json").read_text(encoding="utf-8"))
+          ver = srv["version"]
+          pkg = srv["packages"][0]
+          assert pkg["identifier"] == "blackboard-lock" and pkg["version"] == ver
+          url = f"https://pypi.org/pypi/blackboard-lock/{ver}/json"
+          with urllib.request.urlopen(url, timeout=15) as resp:
+              assert resp.status == 200
+          print(f"Verified blackboard-lock=={ver} is live on PyPI.")
+          PY
+
       - name: Install mcp-publisher
         run: |
           curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.21/mcp-publisher_linux_amd64.tar.gz" -o mcp-publisher.tar.gz

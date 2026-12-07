@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "blackboard-lock": {
+      "command": "uvx",
+      "args": ["--from", "blackboard-lock", "bb-lock-mcp"]
+    }
+  }
+}

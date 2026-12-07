@@ -19,13 +19,21 @@ inputs:
     required: false
     default: ""
   extra_check_cmd:
-    description: "Optional extra command executed per verified module."
+    description: "Optional extra non-shell command executed per verified module inside an isolated copy."
+    required: false
+    default: ""
+  allow_uninitialized:
+    description: "Set to 'true' only if repositories without blackboard/.lock.json should pass instead of failing closed."
+    required: false
+    default: "false"
+  python_packages:
+    description: "Optional space-separated pip arguments installed before running module tests (e.g., 'pytest' or '-e .')."
     required: false
     default: ""
 
 outputs:
   exit_code:
-    description: "Gate exit code (0 = PASS, 10 = BLOCKED)."
+    description: "Gate exit code (0 = PASS, 10 = BLOCKED, 1 = runtime/input error, 2 = CLI usage error)."
     value: ${{ steps.run-gate.outputs.exit_code }}
 
 runs:
@@ -44,8 +52,19 @@ runs:
         INPUT_CI: ${{ inputs.ci }}
         INPUT_BASE: ${{ inputs.base }}
         INPUT_EXTRA_CMD: ${{ inputs.extra_check_cmd }}
+        INPUT_ALLOW_UNINIT: ${{ inputs.allow_uninitialized }}
+        INPUT_PY_PKGS: ${{ inputs.python_packages }}
         ACTION_PATH: ${{ github.action_path }}
       run: |
+        if [ "$INPUT_ALLOW_UNINIT" != "true" ] && [ ! -f "$INPUT_REPO_DIR/blackboard/.lock.json" ]; then
+          echo "::error::blackboard/.lock.json not found in '${INPUT_REPO_DIR}'. Did you run actions/checkout@v4 before this step?"
+          echo "exit_code=10" >> "$GITHUB_OUTPUT"
+          exit 10
+        fi
+        if [ -n "$INPUT_PY_PKGS" ]; then
+          # shellcheck disable=SC2086
+          python3 -m pip install --no-cache-dir $INPUT_PY_PKGS
+        fi
         ARGS=("verify" "$INPUT_REPO_DIR")
         if [ "$INPUT_CI" = "true" ]; then
           ARGS+=("--ci")

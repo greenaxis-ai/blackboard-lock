@@ -17,7 +17,13 @@
       "transport": {
         "type": "stdio"
       },
-      "runtimeHint": "uvx"
+      "runtimeHint": "uvx",
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
     }
   ]
 }

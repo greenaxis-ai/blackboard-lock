@@ -35,6 +35,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--lang", choices=["en", "zh"], default="en")
     p_init.add_argument("--with-ci", action="store_true")
     p_init.add_argument("--with-hook", action="store_true")
+    p_init.add_argument("--codeowner", default="@repo-owner")
 
     p_frz = sub.add_parser("freeze", help="Freeze plain-language spec hashes and governance fingerprint")
     p_frz.add_argument("repo_dir", nargs="?", default=".")
@@ -69,7 +70,13 @@ def _dispatch(args: argparse.Namespace) -> int:
     if args.cmd == "mcp":
         return run_stdio_server()
     if args.cmd == "init":
-        info = init_repo(Path(args.repo_dir).expanduser().resolve(), args.lang, args.with_ci, args.with_hook)
+        info = init_repo(
+            Path(args.repo_dir).expanduser().resolve(),
+            args.lang,
+            args.with_ci,
+            args.with_hook,
+            codeowner=args.codeowner,
+        )
         print(f"[bb-lock] Initialized blackboard in {info['repo']} ({info['board_file']}).")
         return 0
     repo = resolve_repo_root(args.repo_dir, git_hook=getattr(args, "git_hook", False))

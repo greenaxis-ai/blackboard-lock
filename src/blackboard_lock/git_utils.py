@@ -57,14 +57,16 @@ def read_blob(repo: Path, rel: str, ref: str | None) -> bytes | None:
 
 
 def walk_disk(repo: Path, rel_paths: list[str]) -> list[str]:
-    """List regular files on disk under rel_paths excluding .git."""
+    """List regular non-symlink files on disk under rel_paths excluding .git."""
     out: list[str] = []
     for rel in rel_paths:
         target = repo / rel
+        if target.is_symlink():
+            continue
         if target.is_file():
             items = [target]
         elif target.is_dir():
-            items = [p for p in target.rglob("*") if p.is_file()]
+            items = [p for p in target.rglob("*") if not p.is_symlink() and p.is_file()]
         else:
             items = []
         for item in items:
@@ -151,3 +153,25 @@ def staged_changed_files(repo: Path) -> list[str]:
     """Return paths staged for commit."""
     res = run_git(["diff", "--cached", "--name-only", "--no-renames"], repo)
     return [ln for ln in res.stdout.splitlines() if clean_rel(ln)]
+
+
+def has_head_commit(repo: Path) -> bool:
+    """Return True if repo has at least one commit reachable from HEAD."""
+    res = run_git(["rev-parse", "--verify", "HEAD"], repo)
+    return res.returncode == 0 and bool(res.stdout.strip())
+
+
+def commit_parents(repo: Path, sha: str) -> list[str]:
+    """Return parent commit SHAs for sha (empty for root commit, >1 for merge commit)."""
+    res = run_git(["rev-parse", f"{sha}^@"], repo)
+    return [p.strip() for p in res.stdout.splitlines() if p.strip()] if res.returncode == 0 else []
+
+
+def configured_hooks_dir(repo: Path) -> tuple[Path, bool]:
+    """Return (hooks_dir, is_custom_hooks_path) respecting git core.hooksPath."""
+    res = run_git(["config", "--get", "core.hooksPath"], repo)
+    raw = res.stdout.strip() if res.returncode == 0 else ""
+    if raw:
+        hp = Path(raw).expanduser()
+        return (hp if hp.is_absolute() else (repo / hp)).resolve(), True
+    return (repo / ".git" / "hooks"), False
