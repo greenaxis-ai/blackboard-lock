@@ -31,7 +31,16 @@ jobs:
       - name: Lint with ruff
         run: ruff check src tests
       - name: Run unit, counterexample & zero-network tests
-        run: pytest -v
+        shell: bash
+        run: |
+          set +e
+          pytest -v --tb=short > pytest_out.txt 2>&1
+          RC=$?
+          cat pytest_out.txt
+          if [ "$RC" -ne 0 ]; then
+            python -c 'from pathlib import Path; txt = Path("pytest_out.txt").read_text(encoding="utf-8", errors="replace"); tail = txt[-1200:].replace("%","%25").replace("\r","").replace("\n","%0A"); print(f"::error::{tail}")'
+          fi
+          exit "$RC"
 
   package-smoke:
     runs-on: ubuntu-latest
