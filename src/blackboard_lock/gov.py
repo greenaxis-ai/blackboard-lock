@@ -9,12 +9,13 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .git_utils import has_escaping_symlink, sha256_bytes
+from .git_utils import has_escaping_symlink, sha256_bytes, sha256_text_bytes
 from .templates import BOARD_EN, BOARD_ZH, LOCK_REL
 
 ROOT_CFG: tuple[str, ...] = (
@@ -322,8 +323,21 @@ def run_isolated_check(
         iso_tmp.mkdir()
         shutil.copytree(repo, iso_repo, symlinks=False, ignore=shutil.ignore_patterns(".git", "__pycache__"))
         env = _build_isolated_env(iso_repo, iso_tmp, argv, extra_env)
+        exec_argv = list(argv)
+        if _normalize_runner(exec_argv[0]) in ("python", "python3"):
+            exec_argv[0] = sys.executable
         try:
-            proc = subprocess.run(argv, cwd=iso_repo, env=env, capture_output=True, text=True, timeout=timeout, check=False)
+            proc = subprocess.run(
+                exec_argv,
+                cwd=iso_repo,
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+                check=False,
+            )
         except FileNotFoundError:
             return 10, f"Test runner `{argv[0]}` not found on PATH."
         except subprocess.TimeoutExpired:
@@ -343,7 +357,7 @@ def compute_gov_sha(
     allowed_paths: list[str] | None = None,
 ) -> str:
     """Compute SHA-256 over governance configuration (board, root configs, allowed_paths, module map)."""
-    root_hashes = {f: sha256_bytes(b) for f in ROOT_CFG if (b := read_fn(repo, f, ref)) is not None}
+    root_hashes = {f: sha256_text_bytes(b) for f in ROOT_CFG if (b := read_fn(repo, f, ref)) is not None}
     mod_cfg = {
         mid: {k: mod.get(k) for k in ("spec_file", "spec_sha256", "decompile_file", "code_paths", "check_cmd")}
         for mid, mod in sorted(mods.items())
@@ -380,7 +394,7 @@ def _single_module_err(
     if not spec_file.startswith("blackboard/") or _bad_code_paths(cps):
         return f"Module {mid} has invalid spec_file or code_paths."
     spec_blob = read_fn(repo, spec_file, ref)
-    if not spec_blob or sha256_bytes(spec_blob) != str(mod.get("spec_sha256", "")):
+    if not spec_blob or sha256_text_bytes(spec_blob) != str(mod.get("spec_sha256", "")):
         return f"Module {mid} spec hash mismatches .lock.json (run `bb-lock freeze` cleanly without code changes)."
     if cmd:
         _, why = validate_check_cmd(cmd, cps)
@@ -404,7 +418,7 @@ def check_lock_integrity(
     """Verify board_sha256, governance_sha256, root configs, and all module spec hashes."""
     board_rel = str(lock.get("board_file") or BOARD_EN)
     board_blob = read_fn(repo, board_rel, ref)
-    if not board_blob or sha256_bytes(board_blob) != lock.get("board_sha256"):
+    if not board_blob or sha256_text_bytes(board_blob) != lock.get("board_sha256"):
         return f"`{board_rel}` SHA-256 mismatches blackboard/.lock.json."
     mods = lock.get("modules") or {}
     allowed_paths = lock.get("allowed_paths")

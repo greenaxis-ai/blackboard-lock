@@ -19,10 +19,15 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def sha256_text_bytes(data: bytes) -> str:
+    """Compute lowercase SHA-256 hex digest with CRLF normalized to LF for cross-platform text files."""
+    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
+
+
 def run_git(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
-    """Run git command safely with quotepath disabled."""
+    """Run git command safely with quotepath disabled and UTF-8 decoding."""
     cmd = [_git_bin(), "-c", "core.quotepath=false", *args]
-    return subprocess.run(cmd, check=False, cwd=cwd, text=True, capture_output=True)
+    return subprocess.run(cmd, check=False, cwd=cwd, text=True, encoding="utf-8", errors="replace", capture_output=True)
 
 
 def clean_rel(rel: str) -> bool:
@@ -147,6 +152,20 @@ def is_module_dirty(repo: Path, code_paths: list[str]) -> bool:
         if line[:2] == "??" or line[1:2] != " ":
             return True
     return False
+
+
+def dirty_root_config(repo: Path, root_cfg: tuple[str, ...]) -> str | None:
+    """Return first root config file with unstaged edits or untracked status (CRLF-safe)."""
+    if not (repo / ".git").exists():
+        return None
+    existing = [rel for rel in root_cfg if (repo / rel).is_file()]
+    if not existing:
+        return None
+    res = run_git(["status", "--porcelain", "--untracked-files=all", "--", *existing], repo)
+    for line in res.stdout.splitlines():
+        if len(line) >= 4 and (line[:2] == "??" or line[1:2] != " "):
+            return line[3:].strip()
+    return None
 
 
 def staged_changed_files(repo: Path) -> list[str]:

@@ -13,6 +13,7 @@ from .git_utils import (
     commit_parents,
     compute_code_tree_sha,
     configured_hooks_dir,
+    dirty_root_config,
     has_escaping_symlink,
     has_head_commit,
     is_module_dirty,
@@ -20,7 +21,7 @@ from .git_utils import (
     list_repo_tracked,
     read_blob,
     run_git,
-    sha256_bytes,
+    sha256_text_bytes,
     staged_changed_files,
     walk_disk,
 )
@@ -162,14 +163,14 @@ def freeze_specs(repo: Path) -> dict[str, Any]:
     if not board_path.is_file() or has_spec_placeholders(board_path.read_text(encoding="utf-8"), require_rules=False):
         raise ValueError(f"`{board_rel}` is missing or still contains unresolved placeholders (TODO_LOCK / 请填写).")
     lock["board_file"] = board_rel
-    lock["board_sha256"] = sha256_bytes(board_path.read_bytes())
+    lock["board_sha256"] = sha256_text_bytes(board_path.read_bytes())
     mods = lock.setdefault("modules", {})
     _discover_new_specs(repo, mods)
     for mid, mod in sorted(mods.items()):
         sp = repo / mod["spec_file"]
         if not sp.is_file() or has_spec_placeholders(sp.read_text(encoding="utf-8"), require_rules=True):
             raise ValueError(f"Module {mid} spec `{mod['spec_file']}` is missing, has placeholders, or lacks R1/R2 IDs.")
-        mod["spec_sha256"] = sha256_bytes(sp.read_bytes())
+        mod["spec_sha256"] = sha256_text_bytes(sp.read_bytes())
     lock["governance_sha256"] = compute_gov_sha(
         read_blob,
         repo,
@@ -253,7 +254,7 @@ def _pre_check_module_err(
 ) -> str | None:
     spec_path = repo / mod["spec_file"]
     cps = mod.get("code_paths") or []
-    if not spec_path.is_file() or sha256_bytes(spec_path.read_bytes()) != mod.get("spec_sha256"):
+    if not spec_path.is_file() or sha256_text_bytes(spec_path.read_bytes()) != mod.get("spec_sha256"):
         return f"Module {module_id} spec SHA-256 does not match .lock.json."
     if is_module_dirty(repo, cps):
         return f"Module {module_id} has unstaged or untracked files. Stage them with `git add` first."
@@ -507,12 +508,11 @@ def _verify_targets(
 
 
 def _unstaged_root_cfg_err(repo: Path) -> str | None:
-    for rel in ROOT_CFG:
-        if read_blob(repo, rel, None) != read_blob(repo, rel, ""):
-            return (
-                f"Root config `{rel}` on disk differs from staged index "
-                "(stage it with `git add` or re-run `bb-lock freeze` before committing)."
-            )
+    if dirty := dirty_root_config(repo, ROOT_CFG):
+        return (
+            f"Root config `{dirty}` on disk differs from staged index "
+            "(stage it with `git add` or re-run `bb-lock freeze` before committing)."
+        )
     return None
 
 

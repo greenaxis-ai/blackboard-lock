@@ -21,7 +21,7 @@ from blackboard_lock import (
     verify_repo,
 )
 from blackboard_lock.cli import main as cli_main
-from blackboard_lock.git_utils import compute_code_tree_sha, sha256_bytes
+from blackboard_lock.git_utils import compute_code_tree_sha, sha256_text_bytes
 from blackboard_lock.gov import validate_check_cmd
 from blackboard_lock.mcp_server import _read_message, _write_message, handle_rpc_request
 
@@ -29,7 +29,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _git(repo: Path, *args: str) -> str:
-    proc = subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True)
+    proc = subprocess.run(
+        ["git", *args], cwd=repo, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace"
+    )
     return proc.stdout.strip()
 
 
@@ -90,7 +92,7 @@ def _write_clean_en_repo(repo: Path) -> str:
     assert "R1: Return sum" not in pack
     assert rec["code_tree_sha256"] in pack
 
-    spec_sha = sha256_bytes((repo / "blackboard" / "M01_spec.md").read_bytes())
+    spec_sha = sha256_text_bytes((repo / "blackboard" / "M01_spec.md").read_bytes())
     (repo / "blackboard" / "M01_reconcile.md").write_text(
         f"# M01 Blind Audit\n"
         f"- Spec SHA-256: {spec_sha}\n"
@@ -154,7 +156,7 @@ def test_e2e_zh_bilingual_workflow(tmp_path: Path) -> None:
     _git(repo, "add", "src/m01", "tests/m01")
     assert cli_main(["check-module", str(repo), "--module", "M01"]) == 0
     code_sha = compute_code_tree_sha(repo, ["src/m01", "tests/m01"], "")
-    spec_sha = sha256_bytes(spec_path.read_bytes())
+    spec_sha = sha256_text_bytes(spec_path.read_bytes())
 
     (repo / "blackboard" / "M01_反编译白话对账单.md").write_text(
         f"# M01_反编译白话对账单\n"
@@ -395,10 +397,13 @@ def test_opus_p1_allowed_paths_pytest_cfg_root_commit_and_symlink(tmp_path: Path
     ok_root, msg_root = verify_repo(repo, git_hook=True)
     assert ok_root, msg_root
 
-    # Escaping symlink inside repo is blocked
+    # Escaping symlink inside repo is blocked (skip symlink creation on unprivileged Windows)
     escape = tmp_path / "outside.txt"
     escape.write_text("secret", encoding="utf-8")
-    (repo / "src" / "m01" / "leak.txt").symlink_to(escape)
+    try:
+        (repo / "src" / "m01" / "leak.txt").symlink_to(escape)
+    except OSError:
+        return
     ok_sym, msg_sym = verify_repo(repo, git_hook=False)
     assert not ok_sym and "symlink" in msg_sym.lower()
 
