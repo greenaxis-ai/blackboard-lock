@@ -1,6 +1,8 @@
 .git
 .github
 .claude-plugin
+.cursor-plugin
+skills
 tests
 assets
 __pycache__

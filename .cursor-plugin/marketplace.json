@@ -1,0 +1,16 @@
+{
+  "name": "greenaxis-blackboard-lock",
+  "owner": {
+    "name": "Green Axis (Wuxi) Technology Co., Ltd."
+  },
+  "metadata": {
+    "description": "Zero-LLM plain-language spec lock & blind reverse-translation audit gate for AI coding agents."
+  },
+  "plugins": [
+    {
+      "name": "blackboard-lock",
+      "source": ".",
+      "description": "Stop AI coding agents from editing specs to pass tests or drifting across modules."
+    }
+  ]
+}

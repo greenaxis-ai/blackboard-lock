@@ -91,7 +91,7 @@ git commit -m "feat(m01): 按锁死正本完成 M01"
   }
 }
 ```
-暴露 4 个受目录沙箱约束的工具：`bb_status`、`bb_freeze`、`bb_blind_pack`、`bb_verify`。默认锁定当前工作目录或环境变量 `BB_LOCK_WORKSPACE_ROOT`。
+暴露 4 个受目录沙箱约束的工具：`bb_status`、`bb_freeze`、`bb_blind_pack`、`bb_verify`。默认锁定当前工作目录或环境变量 `BB_LOCK_WORKSPACE_ROOT`。仓库内已自带 `.cursor-plugin/`、`.claude-plugin/`、`.mcp.json` 与 `skills/blackboard-lock/SKILL.md` 插件清单，支持 Cursor 与 Claude Code 一键发现挂载。
 
 ### 3. 边界与威胁模型（诚实说明）
 - **确定性流程与密码学门禁，不替代人类判断**：`bb-lock` 锁死流程完整性（反自批改、单模块隔离、根配置防护、暂存区 SHA-256 绑定、全量 `R1..Rn` 对账表及含恶意合并检测的 CI 历史审查）。它强制盲审不可跳过，并让审后任何一行偷改在密码学上必然暴露，但白话摘要是否符合你的真实业务意图仍由真人最终核定。

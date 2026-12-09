@@ -94,7 +94,7 @@ If the coding agent **edits `M01_spec.md`**, **touches `src/m02`**, **drops an u
   }
 }
 ```
-Exposes 4 sandboxed tools: `bb_status`, `bb_freeze`, `bb_blind_pack`, `bb_verify`. Paths are confined to `BB_LOCK_WORKSPACE_ROOT` (or the current working directory when unset).
+Exposes 4 sandboxed tools: `bb_status`, `bb_freeze`, `bb_blind_pack`, `bb_verify`. Paths are confined to `BB_LOCK_WORKSPACE_ROOT` (or the current working directory when unset). Bundled `.cursor-plugin/`, `.claude-plugin/`, `.mcp.json`, and `skills/blackboard-lock/SKILL.md` enable one-click discovery in Cursor and Claude Code.
 
 ### 3. Extensible Custom Gate Hook
 Plug in your own linter, formal verifier, or internal policy engine via `--extra-check-cmd` (executed inside an isolated temporary copy with sanitized environment variables; raw shell interpreters like `bash`/`sh` are blocked):

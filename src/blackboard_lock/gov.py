@@ -45,6 +45,8 @@ OUTSIDE_COMMON = {
     ".gitignore",
     ".gitattributes",
     ".mcp.json",
+    ".cursor-plugin/plugin.json",
+    ".cursor-plugin/marketplace.json",
     ".github/CODEOWNERS",
     ".github/workflows/blackboard-gate.yml",
     *ROOT_CFG,

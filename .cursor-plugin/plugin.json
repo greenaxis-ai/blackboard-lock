@@ -1,0 +1,23 @@
+{
+  "name": "blackboard-lock",
+  "displayName": "Blackboard Lock (bb-lock)",
+  "description": "Zero-LLM plain-language spec lock, blind reverse-translation audit gate, and staged SHA-256 pre-commit/MCP guard for AI coding agents.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Green Axis (Wuxi) Technology Co., Ltd."
+  },
+  "homepage": "https://github.com/greenaxis-ai/blackboard-lock",
+  "repository": "https://github.com/greenaxis-ai/blackboard-lock",
+  "license": "Apache-2.0",
+  "category": "developer-tools",
+  "keywords": [
+    "ai-coding",
+    "spec-lock",
+    "git-hook",
+    "mcp",
+    "blind-audit",
+    "poha"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json"
+}

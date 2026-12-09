@@ -469,3 +469,39 @@ def test_zero_internal_leaks_and_pure_english_svgs() -> None:
     for svg_name in ("hero-drift-blocked.svg", "workflow-blind-audit.svg"):
         svg_txt = (REPO_ROOT / "assets" / svg_name).read_text(encoding="utf-8")
         assert not cjk_re.search(svg_txt), f"Unexpected CJK in assets/{svg_name}"
+
+
+def test_cursor_plugin_manifest_schema() -> None:
+    plugin_keys = {
+        "name",
+        "displayName",
+        "description",
+        "version",
+        "minClientVersions",
+        "author",
+        "publisher",
+        "homepage",
+        "repository",
+        "license",
+        "logo",
+        "keywords",
+        "category",
+        "tags",
+        "commands",
+        "agents",
+        "skills",
+        "rules",
+        "hooks",
+        "variables",
+        "mcpServers",
+    }
+    market_keys = {"name", "owner", "metadata", "plugins"}
+    plugin = json.loads((REPO_ROOT / ".cursor-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    market = json.loads((REPO_ROOT / ".cursor-plugin" / "marketplace.json").read_text(encoding="utf-8"))
+    assert set(plugin) <= plugin_keys and set(plugin["author"]) <= {"name", "email"}
+    assert plugin["name"] == "blackboard-lock" and plugin["version"] == __version__
+    assert plugin["skills"] == "./skills/" and plugin["mcpServers"] == "./.mcp.json"
+    assert set(market) <= market_keys and set(market["owner"]) <= {"name", "email"}
+    assert len(market["plugins"]) == 1
+    entry = market["plugins"][0]
+    assert set(entry) <= {"name", "source", "description"} and entry["source"] == "."
